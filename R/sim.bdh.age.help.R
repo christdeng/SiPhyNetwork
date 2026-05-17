@@ -58,6 +58,69 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
     extincttree = 0
     stop = 0
     time_in_n<-c()##records the times we have n number of lineages
+    ## ------------------------------------------------------------
+    ## Helper functions for storing genetic distances for both
+    ## active/extant lineages and frozen internal nodes.
+    ## ------------------------------------------------------------
+    
+    update_genetic_dists <- function(genetic_dists, evolving, timestep) {
+      for (i in names(genetic_dists)) {
+        for (j in names(genetic_dists[[i]])) {
+          if (i == j) {
+            genetic_dists[[i]][[j]] <- 0.0
+          } else {
+            genetic_dists[[i]][[j]] <- genetic_dists[[i]][[j]] +
+              timestep * (
+                as.numeric(isTRUE(evolving[[i]])) +
+                  as.numeric(isTRUE(evolving[[j]]))
+              )
+          }
+        }
+      }
+
+      genetic_dists
+    }
+
+    add_child_to_genetic_dists <- function(genetic_dists, parent, child) {
+      existing_nodes <- names(genetic_dists)
+    
+      ## The child starts with the same genetic distances as the parent
+      ## at the exact split time.
+      child_row <- vector("list", length(existing_nodes))
+      names(child_row) <- existing_nodes
+    
+      for (i in existing_nodes) {
+        child_row[[i]] <- genetic_dists[[parent]][[i]]
+        genetic_dists[[i]][[child]] <- genetic_dists[[i]][[parent]]
+      }
+
+      ## Child is identical to parent at birth.
+      child_row[[parent]] <- 0.0
+      child_row[[child]] <- 0.0
+    
+      genetic_dists[[child]] <- child_row
+      genetic_dists[[parent]][[child]] <- 0.0
+
+      genetic_dists
+    }
+    
+    genetic_dists_to_matrix <- function(genetic_dists) {
+      node_names <- names(genetic_dists)
+    
+      dmat <- matrix(
+        NA_real_,
+        nrow = length(node_names),
+        ncol = length(node_names),
+        dimnames = list(node_names, node_names)
+      )
+    
+      for (i in node_names) {
+        for (j in names(genetic_dists[[i]])) {
+          dmat[i, j] <- genetic_dists[[i]][[j]]
+        }
+      }
+      dmat
+    }
 
     is_null_trait<- is.null(trait.model)
     if(!is_null_trait){
@@ -93,6 +156,10 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
       genetic_dists<-list('-2'=list('-2'=0.0,'-3'=0.0),'-3'=list('-2'=0.0,'-3'=0.0))
       nleaves<-2
     }
+    ## Track which nodes are still actively evolving.
+## TRUE = active/extant lineage
+## FALSE = internal/frozen node
+    evolving <- setNames(rep(TRUE, length(leaves)), as.character(leaves))
     while (stop == 0 ){
       if (nleaves == 0){
         #phy2 = 0
@@ -114,10 +181,7 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
             time_in_n<-c(time_in_n,time-timestep,time)
           }
 
-          genetic_dists<-lapply(genetic_dists, function(x) lapply(x, function(x) x+(2*timestep))) ##all species increase genetic distance by twice the timestep
-          for(i in names(genetic_dists)){ ##lineages shouldn't have a distance from themselves
-            genetic_dists[[i]][[i]]<- genetic_dists[[i]][[i]]-(2*timestep)
-          }
+          genetic_dists <- update_genetic_dists(genetic_dists, evolving, timestep)
           if(!is_null_trait){
             trait_state<-trait.model[['time.fxn']](trait_state,timestep)
           }
@@ -143,21 +207,25 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
             timecreation <- c(timecreation,time,time)
             timecreation[-species]<-time
 
-            if(!is.null(hyb.rate.fxn)){
-              ##update genetic distances
-              new_species_rw<-genetic_dists[[as.character(species)]]
-              new_species_rw[[as.character(species)]]<-NULL
-              new_species_rw[[as.character(maxspecies-1)]]<-0.0
-              new_species_rw[[as.character(maxspecies-2)]]<-0.0
-              genetic_dists[[as.character(species)]]<-NULL ##remove the row with species
-              for(i in names(genetic_dists)){ ##add column for maxspecies-1 and maxspecies-2. Also delete column with species
-                genetic_dists[[i]][[as.character(maxspecies-1)]]<-new_species_rw[[i]]
-                genetic_dists[[i]][[as.character(maxspecies-2)]]<-new_species_rw[[i]]
-                genetic_dists[[i]][[as.character(species)]]<-NULL
-              }
-              genetic_dists[[as.character(maxspecies-1)]]<-new_species_rw ##add row for maxspecies-1
-              genetic_dists[[as.character(maxspecies-2)]]<-new_species_rw ##add row for maxspecies-2
-            }
+            ## Update genetic distances while keeping the splitting species
+## as a frozen internal node.
+
+            species_ch <- as.character(species)
+            child1 <- as.character(maxspecies - 1)
+            child2 <- as.character(maxspecies - 2)
+
+## The parent has now split, so it becomes an internal node.
+## It no longer accumulates substitutions.
+evolving[[species_ch]] <- FALSE
+
+## Add both descendants. At the moment of splitting, they have
+## zero distance from the parent and from each other.
+            genetic_dists <- add_child_to_genetic_dists(genetic_dists, species_ch, child1)
+            genetic_dists <- add_child_to_genetic_dists(genetic_dists, species_ch, child2)
+
+## The descendants are now the active evolving lineages.
+            evolving[[child1]] <- TRUE
+            evolving[[child2]] <- TRUE
             if(!is_null_trait){
               trait_state<-c( trait_state, trait.model[['spec.fxn']](trait_state[del]) )
               trait_state<-trait_state[-del]
@@ -180,13 +248,9 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
 
             timecreation[-species]<-time
 
-            if(!is.null(hyb.rate.fxn)){
-              ##update genetic distances
-              genetic_dists[[as.character(species)]]<-NULL ##remove the row with species
-              for(i in names(genetic_dists)){ ##delete column with species
-                genetic_dists[[i]][[as.character(species)]]<-NULL
-              }
-            }
+            ## The lineage is extinct, so it stops evolving.
+## We keep it in the distance matrix rather than deleting it.
+            evolving[[as.character(species)]] <- FALSE
             if(!is_null_trait){
               ext_trait_state<-c(ext_trait_state,trait_state[del])
               trait_state<-trait_state[-del]
@@ -377,6 +441,9 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
           edge.length[ k ] <- time - timecreation[- leaves[j]]
         }
         timecreation[-leaves]<-age
+        ## Update distances for the final stretch of time from the last event
+        ## to the requested age.
+        genetic_dists <- update_genetic_dists(genetic_dists, evolving, timestep)
       }
 
 
@@ -408,7 +475,9 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
       extinct_tips<-rep(NA,length(extinct)) ##record all extinct tips
       timecreation_order<-rep(NA,length(timecreation)) ##reorder timecreation so node numbers and creation match
       Nextinct<-1
-      
+      ## Map the original internal negative node labels, e.g. "-2", "-3",
+    ## onto the final ape/phylo numbering.
+      genetic_dist_name_map <- c()
       if(!is_null_trait){
         tip_states<-c()
       }
@@ -442,6 +511,8 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
           }
         }
         timecreation_order[replaced_value] <- timecreation[j]
+        ## Store the mapping from old negative labels to final phylo labels.
+        genetic_dist_name_map[as.character(-j)] <- as.character(replaced_value)
         hyb_edge[hyb_edge== - j]<-replaced_value
         edge[edge == -j]<-replaced_value
       }
@@ -453,7 +524,21 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
       phy$Nnode <- num_nodes-(nleaves+length(extinct)) ##Nnode reports the number of internal nodes
       class(phy) <- c("evonet","phylo")
       phy$reticulation<-hyb_edge
-      #phy$dists<-genetic_dists
+      ## Convert genetic distances to a matrix and rename rows/columns
+      ## according to the final phylo numbering.
+      phy$dists <- genetic_dists_to_matrix(genetic_dists)
+
+      mapped_rows <- genetic_dist_name_map[rownames(phy$dists)]
+      mapped_cols <- genetic_dist_name_map[colnames(phy$dists)]
+
+      rownames(phy$dists) <- ifelse(is.na(mapped_rows), rownames(phy$dists), mapped_rows)
+      colnames(phy$dists) <- ifelse(is.na(mapped_cols), colnames(phy$dists), mapped_cols)
+
+      ## Put rows/columns in numeric node order where possible.
+      phy$dists <- phy$dists[
+        order(as.integer(rownames(phy$dists))),
+        order(as.integer(colnames(phy$dists)))
+      ]
       phy$inheritance<-inheritance
       phy$nleaves<-nleaves
 
