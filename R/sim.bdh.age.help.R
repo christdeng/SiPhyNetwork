@@ -103,7 +103,24 @@ sim2.bdh.origin <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb.
 
       genetic_dists
     }
-    
+
+    ## Blended genetic distances for a new hybrid lineage at formation.
+    add_hybrid_lineage_to_genetic_dists <- function(genetic_dists, parent1, parent2, hybrid, inher) {
+      existing_nodes <- names(genetic_dists)
+      hybrid_row <- vector("list", length(existing_nodes))
+      names(hybrid_row) <- existing_nodes
+
+      for (i in existing_nodes) {
+        hybrid_row[[i]] <- (1 - inher) * genetic_dists[[parent1]][[i]] +
+          inher * genetic_dists[[parent2]][[i]]
+        genetic_dists[[i]][[hybrid]] <- hybrid_row[[i]]
+      }
+      hybrid_row[[hybrid]] <- 0.0
+      genetic_dists[[hybrid]] <- hybrid_row
+
+      genetic_dists
+    }
+
     genetic_dists_to_matrix <- function(genetic_dists) {
       node_names <- names(genetic_dists)
     
@@ -290,36 +307,31 @@ evolving[[species_ch]] <- FALSE
                 ##Update edge lengths
                 edge.length[edgespecevent] <- time-timecreation[- species] ##update the edge length of the lineages with the event
                 edge.length <- c(edge.length,0,0,0,0)
-                if(!is.null(hyb.rate.fxn)){
-                  ##update genetic distances
-                  species1<-as.character(species[1])
-                  species2<-as.character(species[2])
-                  maxspecies2<-as.character(maxspecies-2)
-                  maxspecies3<-as.character(maxspecies-3)
-                  maxspecies4<-as.character(maxspecies-4)
-                  ##First we need to create the hybrid lineage
-                  hybrid_species_row<-list()
-                  for(i in names(genetic_dists)){
-                    hybrid_species_row[[i]]<- ( (1-inher)*genetic_dists[[species1]][[i]] ) + ( inher*genetic_dists[[species2]][[i]] ) ##add row values for the recipient
-                    genetic_dists[[i]][[maxspecies4]]<-hybrid_species_row[[i]] ##add column values for the recipient
-                  }
-                  genetic_dists[[maxspecies4]]<-hybrid_species_row
-                  genetic_dists[[maxspecies4]][[maxspecies4]]<-0.0
-                  ##update the species1 lineage with a new name essentially
-                  genetic_dists[[maxspecies2]]<-genetic_dists[[species1]] ##add the new lineage as a row
-                  genetic_dists[[species1]]<-NULL
-                  for(i in names(genetic_dists)){ ##add the new lineage as a column
-                    genetic_dists[[i]][[maxspecies2]]<-genetic_dists[[i]][[species1]]
-                    genetic_dists[[i]][[species1]]<-NULL
-                  }
-                  ##update the species2 lineage with a new name essentially
-                  genetic_dists[[maxspecies3]]<-genetic_dists[[species2]] ##add the new lineage as a row
-                  genetic_dists[[species2]]<-NULL
-                  for(i in names(genetic_dists)){ ##add the new lineage as a column
-                    genetic_dists[[i]][[maxspecies3]]<-genetic_dists[[i]][[species2]]
-                    genetic_dists[[i]][[species2]]<-NULL
-                  }
-                }
+                species1 <- as.character(species[1])
+                species2 <- as.character(species[2])
+                ms_parent1 <- as.character(maxspecies - 2)
+                ms_parent2 <- as.character(maxspecies - 3)
+                ms_hyb_node <- as.character(maxspecies - 1)
+                ms_hyb_leaf <- as.character(maxspecies - 4)
+
+                ## Parents become frozen internals; continuing lineages are new children.
+                evolving[[species1]] <- FALSE
+                genetic_dists <- add_child_to_genetic_dists(genetic_dists, species1, ms_parent1)
+                evolving[[ms_parent1]] <- TRUE
+
+                evolving[[species2]] <- FALSE
+                genetic_dists <- add_child_to_genetic_dists(genetic_dists, species2, ms_parent2)
+                evolving[[ms_parent2]] <- TRUE
+
+                evolving[[ms_hyb_node]] <- FALSE
+                genetic_dists <- add_child_to_genetic_dists(genetic_dists, species1, ms_hyb_node)
+
+                genetic_dists <- add_hybrid_lineage_to_genetic_dists(
+                  genetic_dists, species1, species2, ms_hyb_leaf, inher
+                )
+                genetic_dists[[ms_hyb_node]][[ms_hyb_leaf]] <- 0.0
+                genetic_dists[[ms_hyb_leaf]][[ms_hyb_node]] <- 0.0
+                evolving[[ms_hyb_leaf]] <- TRUE
                 if(!is_null_trait){
                   trait_state<-c( trait_state,trait_state[del],hyb_trait)
                   trait_state<-trait_state[-del]
@@ -340,27 +352,16 @@ evolving[[species_ch]] <- FALSE
                 ##update edge lengths
                 edge.length[edgespecevent] <- time-timecreation[- species]
                 edge.length<- c(edge.length,0) ##new edge for hybrid lineage
-                if(!is.null(hyb.rate.fxn)){
-                  ##update genetic distances
-                  species1<-as.character(species[1])
-                  species2<-as.character(species[2])
-                  maxspecies1<-as.character(maxspecies-1)
-                  ##we need to update the recipient lineage
-                  hybrid_species_row<-list()
-                  genetic_dists[[species1]]<-NULL ##remove species 1 row
-                  for(i in names(genetic_dists)){
-                    hybrid_species_row[[i]]<- ( (1-inher)*genetic_dists[[i]][[species1]] ) + ( inher*genetic_dists[[species2]][[i]] ) ##add row values for the recipient
-                    genetic_dists[[i]][[maxspecies1]]<-hybrid_species_row[[i]] ##add column values for the recipient
-                    genetic_dists[[i]][[species1]]<-NULL ##remove species 1 column
-                  }
-                  genetic_dists[[maxspecies1]]<-hybrid_species_row
-                  genetic_dists[[maxspecies1]][[maxspecies1]]<-0.0
-                  ##Now we need to get rid of the donor lineage
-                  genetic_dists[[species2]]<-NULL
-                  for(i in names(genetic_dists)){ ##add the new lineage as a column
-                    genetic_dists[[i]][[species2]]<-NULL
-                  }
-                }
+                species1 <- as.character(species[1])
+                species2 <- as.character(species[2])
+                ms_hyb_leaf <- as.character(maxspecies - 1)
+
+                evolving[[species1]] <- FALSE
+                evolving[[species2]] <- FALSE
+                genetic_dists <- add_hybrid_lineage_to_genetic_dists(
+                  genetic_dists, species1, species2, ms_hyb_leaf, inher
+                )
+                evolving[[ms_hyb_leaf]] <- TRUE
                 if(!is_null_trait){
                   trait_state<-c( trait_state, hyb_trait)
                   ext_trait_state<-c(ext_trait_state,trait_state[del])
@@ -382,30 +383,20 @@ evolving[[species_ch]] <- FALSE
                 ##update edge lengths
                 edge.length[edgespecevent] <- time-timecreation[- species]
                 edge.length<- c(edge.length,0,0)
-                if(!is.null(hyb.rate.fxn)){
-                  ##update genetic distances
-                  species1<-as.character(species[1])
-                  species2<-as.character(species[2])
-                  maxspecies1<-as.character(maxspecies-1)
-                  maxspecies2<-as.character(maxspecies-2)
-                  ##First we need to update the donor lineage with a new name essentially
-                  genetic_dists[[maxspecies2]]<-genetic_dists[[species2]] ##add the new lineage as a row
-                  genetic_dists[[species2]]<-NULL
-                  for(i in names(genetic_dists)){ ##add the new lineage as a column
-                    genetic_dists[[i]][[maxspecies2]]<-genetic_dists[[i]][[species2]]
-                    genetic_dists[[i]][[species2]]<-NULL
-                  }
-                  ##Now we need to update the recipient lineage
-                  hybrid_species_row<-list()
-                  genetic_dists[[species1]]<-NULL ##remove species 1 row
-                  for(i in names(genetic_dists)){
-                    hybrid_species_row[[i]]<- ( (1-inher)*genetic_dists[[i]][[species1]] ) + ( inher*genetic_dists[[maxspecies2]][[i]] ) ##add row values for the recipient
-                    genetic_dists[[i]][[maxspecies1]]<-hybrid_species_row[[i]] ##add column values for the recipient
-                    genetic_dists[[i]][[species1]]<-NULL ##remove species 1 column
-                  }
-                  genetic_dists[[maxspecies1]]<-hybrid_species_row
-                  genetic_dists[[maxspecies1]][[maxspecies1]]<-0.0
-                }
+                species1 <- as.character(species[1])
+                species2 <- as.character(species[2])
+                ms_hyb_leaf <- as.character(maxspecies - 1)
+                ms_donor <- as.character(maxspecies - 2)
+
+                evolving[[species1]] <- FALSE
+                evolving[[species2]] <- FALSE
+                genetic_dists <- add_hybrid_lineage_to_genetic_dists(
+                  genetic_dists, species1, species2, ms_hyb_leaf, inher
+                )
+                evolving[[ms_hyb_leaf]] <- TRUE
+
+                genetic_dists <- add_child_to_genetic_dists(genetic_dists, species2, ms_donor)
+                evolving[[ms_donor]] <- TRUE
                 if(!is_null_trait){
                   trait_state<-c( trait_state, hyb_trait, trait_state[del[2]] )
                   trait_state<-trait_state[-del]
