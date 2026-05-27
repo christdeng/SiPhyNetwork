@@ -570,5 +570,4 @@ sim2.bdh.origin2 <- function(m=0,n=0,age,lambda,mu,nu,hyb.inher.fxn,hybprops,hyb
     }
     ls(phy=phy,name_table=name_table,distance=genetic_dists2)
   }
-
-  }
+}
